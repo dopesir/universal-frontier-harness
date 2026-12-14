@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from core.policy import Action, classify_action
+from core.policy import Action, classify_action, extract_hook_context
 
 
 class AntigravityAdapter:
@@ -13,12 +13,6 @@ class AntigravityAdapter:
 
     @staticmethod
     def parse_tool_payload(payload: dict[str, Any]) -> tuple[Action, str, Path]:
-        tool_call = payload.get("toolCall", {})
-        tool_name = tool_call.get("name", "")
-        tool_args = tool_call.get("args", {})
-        conv_id = payload.get("conversationId", "default")
-        paths = payload.get("workspacePaths", [])
-        root = Path(paths[0]) if paths else Path.cwd()
-
-        action = classify_action(tool_name, tool_args)
+        conv_id, root, agent_cwd, tool_name, tool_args = extract_hook_context(payload)
+        action = classify_action(tool_name, tool_args, base_dir=agent_cwd)
         return action, conv_id, root

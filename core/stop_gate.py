@@ -41,6 +41,34 @@ def load_failures(session_dir: Path) -> list[dict]:
     return records
 
 
+def mark_failures_resolved(
+    session_dir: str | Path,
+    *,
+    file_path: str | None = None,
+    command: str | None = None,
+) -> int:
+    """Marks matching unresolved failures as resolved after repair or passing run."""
+    path = Path(session_dir) / "failures.jsonl"
+    if not path.is_file():
+        return 0
+    records = load_failures(Path(session_dir))
+    updated = 0
+    for rec in records:
+        if rec.get("resolved") is True:
+            continue
+        if file_path and rec.get("file_path") == file_path:
+            rec["resolved"] = True
+            updated += 1
+        elif command and rec.get("tool") and rec.get("command") == command:
+            rec["resolved"] = True
+            updated += 1
+    if updated > 0:
+        with open(path, "w", encoding="utf-8") as f:
+            for rec in records:
+                f.write(json.dumps(rec) + "\n")
+    return updated
+
+
 def get_latest_mutation_time(session_dir: Path) -> str | None:
     """Gets the timestamp of the most recent file mutation recorded in session."""
     meta_path = session_dir / "mutations.jsonl"

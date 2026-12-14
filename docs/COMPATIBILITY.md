@@ -12,7 +12,7 @@ This document details the verified compatibility status of the Universal Frontie
 | **macOS (Apple Silicon & Intel)** | :white_check_mark: Verified | :white_check_mark: Verified | :white_check_mark: Verified | :white_check_mark: Verified | [Active CI Matrix](https://github.com/dopesir/universal-frontier-harness/actions) |
 | **Windows 11 / 10** | :white_check_mark: Verified | :white_check_mark: Verified | :white_check_mark: Verified | :white_check_mark: Verified | [Active CI Matrix](https://github.com/dopesir/universal-frontier-harness/actions) |
 
-All 52 automated tests execute identically across Windows, macOS, and Linux.
+All 60 automated tests execute identically across Windows, macOS, and Linux.
 
 ---
 
@@ -20,8 +20,8 @@ All 52 automated tests execute identically across Windows, macOS, and Linux.
 
 | Agent Host / Tool | Integration Mechanism | Status | Notes |
 | :--- | :--- | :---: | :--- |
-| **Google Antigravity** | `.agents/rules/AGENTS.md` + `.agents/hooks/hooks.json` | :white_check_mark: **Full Support** | Native plugin structure, pre/post tool hooks, stop gate interceptor. |
-| **Anthropic Claude Code** | `.agents/rules/AGENTS.md` + `adapters/claude_code.py` | :white_check_mark: **Verified** | Standard tool envelope mapping (View, Edit, Bash). |
+| **Google Antigravity** | `.agents/rules/AGENTS.md` + `.agents/hooks.json` | :white_check_mark: **Full Support** | Native plugin + Antigravity 2.x hooks (`read_file`/`edit_file`/`write_file`, `PostToolUse` `overwriteResult`, `PreInvocation` debouncing, `Stop` termination guards). |
+| **Anthropic Claude Code** | `.agents/rules/AGENTS.md` + `adapters/claude_code.py` | :white_check_mark: **Verified** | Supports `Read`/`Edit`/`MultiEdit`/`Write`/`Bash` and Agent Plugins 1.1.0 `snake_case` envelopes. |
 | **Cursor** | `.cursorrules` / `.agents/rules/` | :white_check_mark: **Verified** | Drop-in rule templates under `templates/.cursorrules`. |
 | **Windsurf (Codeium)** | `.windsurfrules` / `.agents/rules/` | :white_check_mark: **Verified** | Drop-in rule templates under `templates/.windsurfrules`. |
 | **Aider / OpenHands** | Repo-level rules + CLI invocation | :white_check_mark: **Verified** | Prompt-level invariants + external validator. |

@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [7.3.0] - 2026-12-14
+
+### Fixed
+- **Antigravity 2.x / v2.38+–v2.40+ Lifecycle Hook Compatibility (`core/policy.py`, `hooks/*.py`)**:
+  - Updated `classify_action()` and path extraction to support Antigravity 2.x tool names and `Path` arguments (`read_file`, `write_file`, `edit_file`), relative path resolution against payload `cwd`, Windows drive-letter normalization (`os.path.normcase`), `file://` URI stripping, and Claude Code / Agent Plugins 1.1.0 `snake_case` tool envelopes (`tool_name` / `tool_input` / `session_id`).
+  - Rebuilt `hooks/post_tool.py` for strict `protojson` `PostToolUse` compliance (`{}` or `{"overwriteResult": ...}`), accurately reading `error` and `result` exit footers (`Command exited with code N`), blocking background/non-test commands from generating false-pass `AUTO_TEST` entries, and resolving syntax/command failures after clean repairs.
+  - Updated `hooks/pre_tool.py` circuit breaker to reset command failure latches upon subsequent code mutations so TDD red-green loops never deadlock.
+  - Updated `hooks/pre_invocation.py` to emit non-deprecated `{"systemMessage": {"systemMessage": ...}}` steps, gate turn notices on `invocationNum == 0`, and hash-deduplicate unchanged `task_state.md` reminders across consecutive turns.
+  - Updated `hooks/stop_gate.py` to honor `terminationReason` (`USER_CANCELED`, `ERROR`, `MAX_TOKEN_BUDGET_EXCEEDED`, etc.) and `continuationActive` bounds.
+- **Linter False-Positive Prevention (`core/fast_lint.py`)**:
+  - Exempted `.yaml`, `.yml`, `.toml`, `.sh`, `.ps1`, `.bat`, `.ini`, `.cfg`, `.env`, `.jsonl`, `.csv` from JS/C delimiter checks so `#` comments and prose apostrophes do not trigger syntax errors.
+- **Workspace Hook Discovery (`scripts/init_harness.py`)**:
+  - Installs workspace hooks at `.agents/hooks.json` (Antigravity's workspace discovery path) alongside `.agents/hooks/hooks.json`.
+- **Verifier & Plugin Sync (`scripts/verify_harness.py`, `plugin.json`, `skills/live-preview`)**:
+  - Expanded `verify_harness.py` to validate `core/`, `hooks/`, `plugin.json`, and run live Antigravity 2.x subprocess smoke tests.
+  - Upgraded `plugin.json` to Antigravity v1 plugin schema (`$schema`, `displayName`, `suggestedPrompts`, `v7.3.0`) and synced `skills/live-preview/scripts/serve_preview.py`.
+
+---
+
 ## [7.2.0] - 2026-11-24
 
 ### Added

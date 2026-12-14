@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from core.policy import Action
+from core.policy import Action, classify_action, extract_hook_context
 
 
 class ClaudeCodeAdapter:
@@ -13,26 +13,11 @@ class ClaudeCodeAdapter:
 
     @staticmethod
     def parse_tool_payload(payload: dict[str, Any]) -> tuple[Action, str, Path]:
-        tool_name = payload.get("tool_name", payload.get("name", ""))
-        tool_input = payload.get("tool_input", payload.get("input", {}))
-        cwd = Path(payload.get("cwd", Path.cwd()))
-
-        paths = []
-        if "file_path" in tool_input:
-            paths.append(tool_input["file_path"])
-        elif "path" in tool_input:
-            paths.append(tool_input["path"])
-
-        kind = "unknown"
-        if tool_name in ("View", "ReadFile"):
-            kind = "read"
-        elif tool_name in ("Edit", "WriteFile"):
-            kind = "write"
-        elif tool_name in ("Bash", "Terminal"):
-            kind = "execute"
-
-        action = Action(kind=kind, tool=tool_name, paths=paths, command=tool_input.get("command", ""))
-        return action, "claude-session", cwd
+        conv_id, root, agent_cwd, tool_name, tool_args = extract_hook_context(payload)
+        if conv_id == "default" and not (payload.get("conversationId") or payload.get("session_id")):
+            conv_id = "claude-session"
+        action = classify_action(tool_name, tool_args, base_dir=agent_cwd)
+        return action, conv_id, root
 
 
 class GenericAgentAdapter:
@@ -40,6 +25,6 @@ class GenericAgentAdapter:
 
     @staticmethod
     def parse_tool_payload(payload: dict[str, Any]) -> tuple[Action, str, Path]:
-        tool = payload.get("tool", payload.get("name", "unknown"))
-        args = payload.get("arguments", payload.get("args", {}))
-        return Action(kind="unknown", tool=tool), "generic", Path.cwd()
+        conv_id, root, agent_cwd, tool_name, tool_args = extract_hook_context(payload)
+        action = classify_action(tool_name or "unknown", tool_args, base_dir=agent_cwd)
+        return action, (conv_id if conv_id != "default" else "generic"), root

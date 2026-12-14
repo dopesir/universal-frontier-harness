@@ -128,8 +128,12 @@ def verify_plugin(plugin_dir, is_global=False):
     if check_file_exists(plugin_json, "plugin.json"):
         try:
             with open(plugin_json, "r", encoding="utf-8-sig") as f:
-                json.load(f)
+                pj = json.load(f)
             print("    [PASS] plugin.json is valid JSON")
+            pname = pj.get("name", "")
+            if pname and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", pname):
+                print(f"    [FAIL] plugin.json name '{pname}' is not valid kebab-case")
+                passed = False
         except Exception as e:
             print(f"    [FAIL] plugin.json invalid: {e}")
             passed = False
@@ -139,13 +143,77 @@ def verify_plugin(plugin_dir, is_global=False):
     if check_file_exists(hooks_json, "hooks.json"):
         try:
             with open(hooks_json, "r", encoding="utf-8-sig") as f:
-                json.load(f)
+                hj = json.load(f)
             print("    [PASS] hooks.json is valid JSON")
+            if not isinstance(hj, dict) or not hj:
+                print("    [FAIL] hooks.json is empty or non-object")
+                passed = False
         except Exception as e:
             print(f"    [FAIL] hooks.json invalid: {e}")
             passed = False
     else:
         passed = False
+
+    # Core runtime modules & lifecycle hooks
+    print("\n  Core Engine & Lifecycle Hooks:")
+    core_dir = os.path.join(plugin_dir, "core")
+    hooks_dir = os.path.join(plugin_dir, "hooks")
+    for mod_name in ("contract.py", "evidence.py", "fast_lint.py", "graph_intel.py", "policy.py", "state_machine.py", "stop_gate.py"):
+        if not check_file_exists(os.path.join(core_dir, mod_name), f"core/{mod_name}"):
+            passed = False
+    for hook_name in ("pre_invocation.py", "pre_tool.py", "post_tool.py", "stop_gate.py"):
+        if not check_file_exists(os.path.join(hooks_dir, hook_name), f"hooks/{hook_name}"):
+            passed = False
+
+    # Live Antigravity 2.x hook contract smoke tests
+    if os.path.isfile(os.path.join(hooks_dir, "pre_tool.py")) and os.path.isfile(os.path.join(hooks_dir, "post_tool.py")):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="ufh_smoke_") as tmp:
+            sample = os.path.join(tmp, "sample.py")
+            with open(sample, "w", encoding="utf-8") as sf:
+                sf.write("x = 1\n")
+
+            def _run_smoke(script_name, payload):
+                return subprocess.run(
+                    [sys.executable, os.path.join(hooks_dir, script_name)],
+                    cwd=plugin_dir,
+                    input=json.dumps(payload),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+
+            p1 = _run_smoke("pre_tool.py", {
+                "hookEventName": "PreToolUse",
+                "conversationId": "smoke-test",
+                "workspacePaths": [tmp],
+                "cwd": tmp,
+                "toolCall": {"name": "edit_file", "args": {"Path": sample}},
+            })
+            d1 = json.loads(p1.stdout or "{}") if p1.returncode == 0 else {}
+            if p1.returncode == 0 and d1.get("decision") == "deny":
+                print("    [PASS] Antigravity 2.x PreToolUse Read-Before-Write guard active")
+            else:
+                print(f"    [FAIL] PreToolUse Read-Before-Write smoke failed: rc={p1.returncode} out={p1.stdout!r}")
+                passed = False
+
+            p2 = _run_smoke("post_tool.py", {
+                "hookEventName": "PostToolUse",
+                "conversationId": "smoke-test",
+                "workspacePaths": [tmp],
+                "cwd": tmp,
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "python -m unittest discover tests"}},
+                "result": "Command exited with code 1.\nFAILED",
+                "error": "exit status 1",
+            })
+            d2 = json.loads(p2.stdout or "{}") if p2.returncode == 0 else {"invalid": True}
+            ev_path = os.path.join(tmp, ".agents", "sessions", "smoke-test", "evidence.jsonl")
+            if p2.returncode == 0 and set(d2.keys()) <= {"overwriteResult"} and not os.path.exists(ev_path):
+                print("    [PASS] Antigravity 2.x PostToolUse strict protojson & failure gate active")
+            else:
+                print(f"    [FAIL] PostToolUse smoke failed: rc={p2.returncode} out={p2.stdout!r}")
+                passed = False
 
     # Supporting scripts
     print("\n  Supporting Scripts:")
@@ -159,10 +227,10 @@ def verify_plugin(plugin_dir, is_global=False):
 
 def main():
     if "--version" in sys.argv:
-        print("Universal Frontier Harness v7.2.0")
+        print("Universal Frontier Harness v7.3.0")
         sys.exit(0)
 
-    print("=== Universal Frontier Harness v7.2.0 Health & Integrity Check ===")
+    print("=== Universal Frontier Harness v7.3.0 Health & Integrity Check ===")
     
     check_mode = "all" if "--all" in sys.argv else ("global" if "--global" in sys.argv else "auto")
     global_plugin_dir = os.path.expanduser(r"~\.gemini\config\plugins\universal-harness")

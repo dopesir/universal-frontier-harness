@@ -3,7 +3,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python hooks/pre_invocation.py",
+        "command": "python ./hooks/pre_invocation.py",
         "timeout": 5
       }
     ],
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python hooks/pre_tool.py",
+            "command": "python ./hooks/pre_tool.py",
             "timeout": 10
           }
         ]
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python hooks/post_tool.py",
+            "command": "python ./hooks/post_tool.py",
             "timeout": 10
           }
         ]
@@ -34,7 +34,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "python hooks/stop_gate.py",
+        "command": "python ./hooks/stop_gate.py",
         "timeout": 10
       }
     ]

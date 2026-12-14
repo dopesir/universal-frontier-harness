@@ -15,8 +15,67 @@ import os
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
 
 READ_ONLY_MODES = frozenset({"plan-only", "review-only", "recon", "audit"})
+
+_READ_TOOLS = frozenset({
+    "view_file",
+    "read_file",
+    "view_file_outline",
+    "view_code_item",
+    "read_resource",
+    "get_scene_info",
+    "get_object_info",
+    "read",
+    "view",
+})
+
+_WRITE_TOOLS = frozenset({
+    "write_to_file",
+    "write_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "edit_file",
+    "create_file",
+    "delete_file",
+    "patch_file",
+    "edit",
+    "multiedit",
+    "write",
+    "notebookedit",
+})
+
+_EXEC_TOOLS = frozenset({
+    "run_command",
+    "execute_command",
+    "bash",
+    "powershell",
+    "terminal",
+    "shell",
+})
+
+_NET_TOOLS = frozenset({
+    "search_web",
+    "read_url_content",
+    "websearch",
+    "webfetch",
+    "fetch_url",
+})
+
+_PATH_KEYS_LOWER = (
+    "path",
+    "absolutepath",
+    "targetfile",
+    "file_path",
+    "filepath",
+    "target_file",
+    "notebook_path",
+    "file",
+)
+
+_PATH_LIST_KEYS_LOWER = ("paths", "files", "targets")
 
 
 @dataclass
@@ -28,34 +87,137 @@ class Action:
     argv: list[str] = field(default_factory=list)
 
 
+def _strip_file_uri(raw: str) -> str:
+    if raw.startswith("file://"):
+        parsed = urlparse(raw)
+        path_str = unquote(parsed.path)
+        if os.name == "nt" and len(path_str) >= 3 and path_str[0] == "/" and path_str[2] == ":":
+            path_str = path_str[1:]
+        return path_str
+    return raw
+
+
+def normalize_path(raw_path: str | Path, base_dir: str | Path | None = None) -> str:
+    """Normalizes a path cleanly across Windows drive casing, URIs, and relative cwd."""
+    text = _strip_file_uri(str(raw_path).strip())
+    p = Path(text)
+    if not p.is_absolute() and base_dir:
+        p = Path(base_dir) / p
+    try:
+        resolved = str(p.resolve())
+    except OSError:
+        resolved = str(p)
+    return os.path.normcase(resolved)
+
+
+def extract_hook_context(payload: dict[str, Any]) -> tuple[str, Path, Path, str, dict[str, Any]]:
+    """Normalizes hook payloads across Antigravity native, Agent Plugins 1.1.0, and Claude Code.
+
+    Returns:
+        (conversation_id, workspace_root, agent_cwd, tool_name, tool_args)
+    """
+    conv_id = (
+        payload.get("rootConversationId")
+        or payload.get("conversationId")
+        or payload.get("session_id")
+        or "default"
+    )
+    raw_ws = payload.get("workspacePaths") or []
+    raw_cwd = payload.get("cwd") or ""
+
+    ws_str = _strip_file_uri(str(raw_ws[0])) if raw_ws else _strip_file_uri(str(raw_cwd))
+    root = Path(ws_str) if ws_str else Path.cwd()
+    cwd_str = _strip_file_uri(str(raw_cwd)) if raw_cwd else ""
+    agent_cwd = Path(cwd_str) if cwd_str else root
+
+    tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    tool_name = str(
+        tool_call.get("name")
+        or payload.get("tool_name")
+        or payload.get("name")
+        or ""
+    )
+    tool_args = (
+        tool_call.get("args")
+        if isinstance(tool_call.get("args"), dict)
+        else payload.get("tool_input")
+        if isinstance(payload.get("tool_input"), dict)
+        else payload.get("input")
+        if isinstance(payload.get("input"), dict)
+        else {}
+    )
+    return str(conv_id), root, agent_cwd, tool_name, tool_args
+
+
+def _extract_paths(args: dict[str, Any], base_dir: str | Path | None = None) -> list[str]:
+    if not isinstance(args, dict):
+        return []
+    args_by_lower = {str(k).lower(): v for k, v in args.items()}
+    raw_paths: list[str] = []
+
+    for key in _PATH_KEYS_LOWER:
+        val = args_by_lower.get(key)
+        if isinstance(val, str) and val.strip():
+            raw_paths.append(val.strip())
+            break
+
+    if not raw_paths:
+        for list_key in _PATH_LIST_KEYS_LOWER:
+            vals = args_by_lower.get(list_key)
+            if isinstance(vals, list):
+                for item in vals:
+                    if isinstance(item, str) and item.strip():
+                        raw_paths.append(item.strip())
+
+    # Resolve relative paths against the agent's cwd rather than hook process cwd
+    resolved: list[str] = []
+    for raw in raw_paths:
+        text = _strip_file_uri(raw)
+        p = Path(text)
+        if not p.is_absolute() and base_dir:
+            resolved.append(str(Path(base_dir) / p))
+        else:
+            resolved.append(text)
+    return resolved
+
+
 def action_fingerprint(tool: str, args: dict | str) -> str:
     """Computes a deterministic hash for a tool call to detect repetition."""
     raw = json.dumps({"tool": tool, "args": args}, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
-def classify_action(tool: str, args: dict) -> Action:
+def classify_action(
+    tool: str,
+    args: dict[str, Any] | None = None,
+    base_dir: str | Path | None = None,
+) -> Action:
     """Normalizes host tool calls into a unified Action model."""
+    args = args or {}
     tool_lower = tool.lower()
 
-    if tool_lower in ("view_file", "read_file", "read_resource", "get_scene_info", "get_object_info"):
-        path = args.get("AbsolutePath") or args.get("TargetFile") or args.get("path") or ""
-        return Action(kind="read", tool=tool, paths=[path] if path else [])
+    if tool_lower in _READ_TOOLS or (
+        tool_lower.startswith(("read_", "view_", "inspect_")) and tool_lower.endswith(("_file", "_files"))
+    ):
+        return Action(kind="read", tool=tool, paths=_extract_paths(args, base_dir=base_dir))
 
-    if tool_lower in ("write_to_file", "replace_file_content", "edit_file", "create_file"):
-        path = args.get("TargetFile") or args.get("AbsolutePath") or args.get("path") or ""
-        return Action(kind="write", tool=tool, paths=[path] if path else [])
+    if tool_lower in _WRITE_TOOLS or (
+        tool_lower.startswith(("write_", "edit_", "replace_", "multi_replace_", "create_", "patch_", "update_", "delete_", "remove_"))
+        and tool_lower.endswith(("_file", "_files"))
+    ):
+        return Action(kind="write", tool=tool, paths=_extract_paths(args, base_dir=base_dir))
 
-    if tool_lower in ("run_command", "execute_command", "bash", "powershell"):
-        cmd = args.get("CommandLine") or args.get("command") or ""
-        argv = []
+    if tool_lower in _EXEC_TOOLS:
+        args_by_lower = {str(k).lower(): v for k, v in args.items()}
+        cmd = str(args_by_lower.get("commandline") or args_by_lower.get("command") or "")
+        argv: list[str] = []
         try:
             argv = shlex.split(cmd, posix=(os.name != "nt"))
         except Exception:
             argv = cmd.split()
         return Action(kind="execute", tool=tool, command=cmd, argv=argv)
 
-    if tool_lower in ("search_web", "read_url_content"):
+    if tool_lower in _NET_TOOLS:
         return Action(kind="network", tool=tool)
 
     return Action(kind="unknown", tool=tool)
@@ -87,28 +249,31 @@ def evaluate_action(
 
     # 3. Read-before-write invariant check
     if action.kind == "write" and action.paths:
-        target = Path(action.paths[0]).resolve()
-        if target.is_file():
-            # Check if this file was recorded as read
-            normalized_reads = {str(Path(r).resolve()) for r in reads if r}
-            if str(target) not in normalized_reads:
-                return (
-                    "deny",
-                    f"Read-before-write violation: file '{target.name}' exists but has not been inspected in this session. Read it first.",
-                )
+        normalized_reads = {normalize_path(r, base_dir=root_dir) for r in reads if r}
+        for raw_target in action.paths:
+            target = Path(_strip_file_uri(raw_target))
+            if not target.is_absolute() and root_dir:
+                target = Path(root_dir) / target
+            if target.is_file():
+                norm_target = normalize_path(target)
+                if norm_target not in normalized_reads:
+                    return (
+                        "deny",
+                        f"Read-before-write violation: file '{target.name}' exists but has not been inspected in this session. Read it first.",
+                    )
 
     # 4. Scope fencing check
     if action.kind == "write" and allowed_scope and action.paths:
-        target = str(Path(action.paths[0]).resolve()).lower()
-        matched = False
-        for pattern in allowed_scope:
-            normalized_pattern = str(Path(pattern).resolve()).lower()
-            if target == normalized_pattern or target.startswith(normalized_pattern + os.sep):
-                matched = True
-                break
-        if not matched:
-            scope_str = ", ".join(allowed_scope)
-            return "deny", f"Scope fencing violation: target '{action.paths[0]}' is outside allowed write scope: [{scope_str}]."
+        normalized_patterns = [normalize_path(p, base_dir=root_dir) for p in allowed_scope]
+        for raw_target in action.paths:
+            norm_target = normalize_path(raw_target, base_dir=root_dir)
+            matched = any(
+                norm_target == pat or norm_target.startswith(pat + os.sep)
+                for pat in normalized_patterns
+            )
+            if not matched:
+                scope_str = ", ".join(allowed_scope)
+                return "deny", f"Scope fencing violation: target '{raw_target}' is outside allowed write scope: [{scope_str}]."
 
     # 5. Strict blast-radius check (when mode requires or check_blast_radius requested)
     if action.kind == "write" and action.paths and (mode in ("strict-graph", "strict-blast-radius") or check_blast_radius):

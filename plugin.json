@@ -1,5 +1,15 @@
 ﻿{
-    "description":  "Universal Frontier Engineering Harness (v7.0) — Deterministic reliability runtime, active mechanical hooks, and senior-SWE operational discipline for AI coding agents.",
-    "name":  "universal-harness",
-    "version":  "7.0.0"
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "universal-harness",
+  "displayName": "Universal Frontier Harness",
+  "version": "7.3.0",
+  "description": "Deterministic reliability runtime, Antigravity 2.x lifecycle hooks, AST lint guards, and senior-SWE operational discipline for AI coding agents.",
+  "license": "MIT",
+  "homepage": "https://github.com/dopesir/universal-frontier-harness",
+  "repository": "https://github.com/dopesir/universal-frontier-harness",
+  "suggestedPrompts": [
+    "Run a full codebase engineering recon and blast-radius map",
+    "Diagnose this failing test with repro-first debugging and strict verification",
+    "Perform an adversarial review of my recent changes before committing"
+  ]
 }

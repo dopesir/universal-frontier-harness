@@ -137,15 +137,16 @@ def compute_install_plan(
         else:
             plan.append(InstallPlanItem("create", src, dst, "Install hook script"))
 
-    # 4. Hooks manifest (generated)
-    hooks_json = hooks_dir / "hooks.json"
-    if hooks_json.exists():
-        if overwrite:
-            plan.append(InstallPlanItem("overwrite", None, hooks_json, "Overwrite hooks manifest"))
+    # 4. Hooks manifest (generated at .agents/hooks.json for Antigravity workspace discovery
+    #    plus .agents/hooks/hooks.json for legacy runtime layouts)
+    for hooks_json in (agents_dir / "hooks.json", hooks_dir / "hooks.json"):
+        if hooks_json.exists():
+            if overwrite:
+                plan.append(InstallPlanItem("overwrite", None, hooks_json, "Overwrite hooks manifest"))
+            else:
+                plan.append(InstallPlanItem("skip", None, hooks_json, "Existing hooks manifest preserved"))
         else:
-            plan.append(InstallPlanItem("skip", None, hooks_json, "Existing hooks manifest preserved"))
-    else:
-        plan.append(InstallPlanItem("create", None, hooks_json, "Generate hooks manifest"))
+            plan.append(InstallPlanItem("create", None, hooks_json, "Generate hooks manifest"))
 
     # 5. Memory templates
     memory_templates = {
@@ -228,13 +229,24 @@ def uninstall_harness(target: Path) -> int:
         print(f"  [REMOVED] {rules_dir.relative_to(target)}")
         removed_count += 1
 
-    # Remove top-level rule files inside .agents/
+    # Remove top-level rule/hook files inside .agents/
     for rf in ("AGENTS.md", "GEMINI.md"):
         p = agents_dir / rf
         if p.is_file():
             p.unlink()
             print(f"  [REMOVED] .agents/{rf}")
             removed_count += 1
+
+    root_hooks = agents_dir / "hooks.json"
+    if root_hooks.is_file():
+        try:
+            content = root_hooks.read_text(encoding="utf-8", errors="replace")
+            if "universal-frontier-runtime" in content:
+                root_hooks.unlink()
+                print("  [REMOVED] .agents/hooks.json")
+                removed_count += 1
+        except OSError:
+            pass
 
     print("  [PRESERVED] .agents/memory/ and user files preserved.")
     print(f"\nUninstall complete. Removed {removed_count} harness components.")
@@ -251,7 +263,7 @@ def init_project(
 ) -> int:
     """Installs the harness into target directory with safety checks and validation."""
     target = Path(target_dir).resolve()
-    print(f"Universal Frontier Harness Installer (v7.0)")
+    print("Universal Frontier Harness Installer (v7.3.0)")
     print(f"Target Project Directory: {target}\n")
 
     if not target.exists():
@@ -324,7 +336,9 @@ def init_project(
         print("\nVerifying installed runtime layout...")
         required_checks = [
             agents_dir / "rules" / "AGENTS.md",
+            agents_dir / "hooks.json",
             agents_dir / "hooks" / "hooks.json",
+            agents_dir / "hooks" / "pre_invocation.py",
             agents_dir / "hooks" / "pre_tool.py",
             agents_dir / "hooks" / "post_tool.py",
             agents_dir / "hooks" / "stop_gate.py",
