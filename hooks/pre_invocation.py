@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Pre-invocation hook: Injects turn-gated context reminders before model generation.
+"""Pre-invocation / SessionStart hook: Dialect-aware, debounced context injection.
 
-Compatible with Antigravity 2.x `PreInvocationHookResult` schema:
-- Uses `{"systemMessage": {"systemMessage": ...}}` (non-deprecated)
-- Gates turn notices on `invocationNum == 0` (no mid-turn tool-loop repetition)
-- Deduplicates unchanged `task_state.md` content across consecutive turns (refreshes every 8 turns)
-Fast execution (<15ms), non-blocking, strict UTF-8.
+Handles `PreInvocation`, `SessionStart`, and `UserPromptSubmit` across Antigravity native
+(`injectSteps` / `systemMessage`) and Agent Plugins 1.1.0 (`additional_context`), while
+executing any user-configured extension helpers cleanly out-of-band.
 """
 
 from __future__ import annotations
@@ -22,9 +20,8 @@ for _candidate in [_here.parent, _here.parent.parent]:
     if (_candidate / "core").is_dir() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
-from core.policy import extract_hook_context
-
-_REFRESH_TURN_INTERVAL = 8
+from core.config import load_harness_config, run_extension_hooks
+from core.policy import detect_hook_dialect, extract_hook_context, format_hook_output
 
 
 def _configure_stdio() -> None:
@@ -62,13 +59,28 @@ def main() -> None:
         input_data = {}
 
     try:
-        # Gate turn reminders on invocationNum == 0 to avoid injecting after every tool call
-        invocation_num = input_data.get("invocationNum", 0)
-        if invocation_num != 0:
+        dialect = detect_hook_dialect(input_data)
+        event_name = str(
+            input_data.get("hookEventName")
+            or input_data.get("hook_event_name")
+            or "PreInvocation"
+        )
+        conv_id, root, _, _, _ = extract_hook_context(input_data)
+        config = load_harness_config(root)
+
+        # Execute user-local helper extensions cleanly without mutating core plugin code
+        run_extension_hooks("pre_invocation", input_data, config)
+
+        hooks_cfg = config.get("hooks", {})
+        if hooks_cfg.get("enabled", True) is False:
             json.dump({}, sys.stdout)
             return
 
-        conv_id, root, _, _, _ = extract_hook_context(input_data)
+        # Gate PreInvocation notices on invocationNum == 0 to avoid mid-turn tool spam
+        if event_name.lower() == "preinvocation" and input_data.get("invocationNum", 0) != 0:
+            json.dump({}, sys.stdout)
+            return
+
         task_state_path = root / ".agents" / "memory" / "task_state.md"
         if not task_state_path.is_file():
             json.dump({}, sys.stdout)
@@ -90,20 +102,25 @@ def main() -> None:
             f"{summary}"
         )
 
-        # Deduplicate unchanged reminders to prevent context window bloat
+        refresh_interval = max(1, int(hooks_cfg.get("pre_invocation_refresh_turns", 8)))
         msg_hash = hashlib.sha256(reminder.encode("utf-8")).hexdigest()[:16]
         state_file = root / ".agents" / "sessions" / (conv_id or "default") / ".pre_invocation_state.json"
         prev = _load_state(state_file)
         skipped = int(prev.get("skipped_turns", 0))
 
-        if prev.get("hash") == msg_hash and skipped < (_REFRESH_TURN_INTERVAL - 1):
+        # Deduplicate unchanged reminders on subsequent PreInvocation turns
+        if (
+            event_name.lower() == "preinvocation"
+            and prev.get("hash") == msg_hash
+            and skipped < (refresh_interval - 1)
+        ):
             _save_state(state_file, {"hash": msg_hash, "skipped_turns": skipped + 1})
             json.dump({}, sys.stdout)
             return
 
         _save_state(state_file, {"hash": msg_hash, "skipped_turns": 0})
-        result = {"injectSteps": [{"systemMessage": {"systemMessage": reminder}}]}
-        json.dump(result, sys.stdout)
+        out = format_hook_output(dialect, event_name, {"message": reminder})
+        json.dump(out, sys.stdout)
     except Exception:
         json.dump({}, sys.stdout)
 

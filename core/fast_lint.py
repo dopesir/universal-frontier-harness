@@ -113,7 +113,7 @@ def check_delimiter_balance(source: str) -> list[str]:
     return errors
 
 
-def lint_file(file_path: str | Path) -> LintResult:
+def lint_file(file_path: str | Path, extra_exempt_extensions: set[str] | list[str] | None = None) -> LintResult:
     """Deterministically validates file syntax with zero external dependencies.
     
     Validation levels:
@@ -148,6 +148,14 @@ def lint_file(file_path: str | Path) -> LintResult:
 
     file_type = ext.lstrip(".") or "txt"
     validation_level = "delimiter_balance"
+    exempt_exts = {
+        ".md", ".markdown", ".txt", ".rst", ".html", ".svg", ".xml",
+        ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
+        ".lock", ".jsonl", ".csv", ".tsv", ".sh", ".bash", ".zsh",
+        ".ps1", ".bat", ".cmd",
+    }
+    if extra_exempt_extensions:
+        exempt_exts.update(str(e).lower() if str(e).startswith(".") else f".{str(e).lower()}" for e in extra_exempt_extensions)
 
     if ext == ".py":
         validation_level = "ast_parse"
@@ -164,32 +172,7 @@ def lint_file(file_path: str | Path) -> LintResult:
     elif ext in (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"):
         validation_level = "delimiter_balance"
         errors.extend(check_delimiter_balance(content))
-    elif ext in (
-        ".md",
-        ".markdown",
-        ".txt",
-        ".rst",
-        ".html",
-        ".svg",
-        ".xml",
-        ".yaml",
-        ".yml",
-        ".toml",
-        ".ini",
-        ".cfg",
-        ".conf",
-        ".env",
-        ".lock",
-        ".jsonl",
-        ".csv",
-        ".tsv",
-        ".sh",
-        ".bash",
-        ".zsh",
-        ".ps1",
-        ".bat",
-        ".cmd",
-    ):
+    elif ext in exempt_exts:
         validation_level = "none"
     else:
         # Default delimiter check for general source code

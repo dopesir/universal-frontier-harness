@@ -23,33 +23,39 @@ python scripts/init_harness.py .
 
 When installed, the harness creates a project-local runtime structure under `.agents/`:
 
-```
+```text
 your-project/
 ├── .agents/
+│   ├── hooks.json             # Primary Antigravity workspace hooks manifest (`./hooks/...`)
+│   ├── harness.json           # Optional user overrides (preserved on --update / --uninstall)
 │   ├── rules/
 │   │   ├── AGENTS.md          # 6 Non-negotiable engineering invariants
 │   │   └── GEMINI.md          # Gemini / Antigravity entry point
 │   ├── core/                  # Core reliability runtime (0 external dependencies)
+│   │   ├── config.py          # Layered configuration & sidecar extension runner
 │   │   ├── contract.py        # Task contract & acceptance criteria manager
-│   │   ├── evidence.py        # Append-only cryptographic evidence ledger
+│   │   ├── evidence.py        # Append-only verification evidence ledger
 │   │   ├── fast_lint.py       # Sub-15ms AST syntax & delimiter validator
 │   │   ├── graph_intel.py     # Zero-dependency dependency graph & blast radius engine
-│   │   ├── policy.py          # Action gatekeeper (read-before-write, scope fencing)
+│   │   ├── policy.py          # Multi-protocol action gatekeeper & dialect negotiator
 │   │   ├── state_machine.py   # Task lifecycle finite state machine (FSM)
 │   │   ├── stop_gate.py       # Completion gatekeeper
 │   │   └── __init__.py
 │   ├── hooks/                 # Active runtime hooks
-│   │   ├── hooks.json         # Hook event triggers manifest
-│   │   ├── pre_invocation.py  # Recency reminder injector
+│   │   ├── hooks.json         # Legacy fallback manifest
+│   │   ├── pre_invocation.py  # Turn-gated recency reminder & SessionStart hook
 │   │   ├── pre_tool.py        # Action policy gatekeeper
 │   │   ├── post_tool.py       # Syntax validator & evidence recorder
 │   │   └── stop_gate.py       # Completion gatekeeper hook
+│   ├── scripts/               # Utility tools (web_scraper.py, asset_inspector.py, verify_harness.py, etc.)
+│   ├── skills/                # Synchronized progressive-disclosure skills
 │   └── memory/                # Persistent task state
 │       ├── task_state.md      # Active objective, phase, and progress
 │       ├── decisions.md       # Architecture Decision Records (ADRs)
 │       ├── constraints.md     # Scope and boundaries
 │       ├── unresolved.md      # Unresolved defects ledger
-│       └── verification.md    # Evidence verification log
+│       ├── verification.md    # Evidence verification log
+│       └── experience.md      # Harness² continual learning log
 ```
 
 ---
@@ -60,6 +66,8 @@ your-project/
 | :--- | :--- | :--- |
 | `target` | Root directory of the target project | Current directory (`.`) |
 | `--dry-run` | Preview all actions without modifying the filesystem | Disabled |
+| `--update` | Upgrade core, hooks, scripts, and skills in place while preserving memory & config | Disabled |
+| `--sync-plugin` | Synchronize repo runtime and skills to installed Antigravity plugin | Disabled |
 | `--overwrite` | Allow overwriting pre-existing rules and hooks | Disabled (safe by default) |
 | `--no-backup` | Skip creating `.bak.<timestamp>` files when overwriting | Backups enabled by default |
 | `--uninstall` | Safely remove harness runtime while preserving memory | Disabled |

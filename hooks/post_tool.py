@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Post-tool hook: Deterministic validation and evidence ledger recorder.
+"""Post-tool hook: Dialect-adaptive validation and evidence ledger recorder.
 
-Compatible with Antigravity 2.x (strict protojson `result` / `error` / `overwriteResult`),
-Agent Plugins 1.1.0, and Claude Code tool envelopes:
-1. Runs sub-15ms fast AST/syntax linter on mutated files and surfaces alerts via `overwriteResult`
-2. Appends passing validator outputs to evidence.jsonl (strictly filtering non-test/failed/background runs)
-3. Logs failures and action fingerprints to failures.jsonl and resolves defects upon clean repair
+Supports Antigravity native (`overwriteResult` / `result` / `error`), Agent Plugins 1.1.0,
+and Claude Code `snake_case` (`additional_context` / `tool_result` / `tool_name`):
+1. Runs sub-15ms fast AST/syntax linter on mutated files with configurable extension exemptions
+2. Appends passing validator outputs to evidence.jsonl (honors configurable extra/ignored commands)
+3. Logs failures and resolves syntax/command defects after clean repair
 4. Records mutation timestamps to enforce evidence freshness and reset TDD command latches
 """
 
@@ -23,9 +23,17 @@ for _candidate in [_here.parent, _here.parent.parent]:
     if (_candidate / "core").is_dir() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
+from core.config import load_harness_config, run_extension_hooks
 from core.evidence import append_evidence
 from core.fast_lint import lint_file
-from core.policy import action_fingerprint, classify_action, extract_hook_context, normalize_path
+from core.policy import (
+    action_fingerprint,
+    classify_action,
+    detect_hook_dialect,
+    extract_hook_context,
+    format_hook_output,
+    normalize_path,
+)
 from core.stop_gate import mark_failures_resolved
 
 _VALIDATOR_PATTERNS = (
@@ -55,20 +63,28 @@ def get_session_dir(root: Path, conversation_id: str = "") -> Path:
     return base / (conversation_id or "default")
 
 
-def is_validator_command(command: str) -> bool:
-    """Returns True only when at least one segment invokes an actual test, typecheck, or lint runner."""
+def is_validator_command(command: str, config: dict | None = None) -> bool:
+    """Returns True only when a segment invokes an actual test, typecheck, or lint runner."""
     if not command or not command.strip():
         return False
+    val_cfg = (config or {}).get("validators") or {}
+    ignored = [str(x).lower() for x in (val_cfg.get("ignore_commands") or [])]
+    extra = [str(x).lower() for x in (val_cfg.get("extra_commands") or [])]
+
     segments = re.split(r"\s*(?:;|&&|\|\|)\s*", command.lower())
     for seg in segments:
         s = seg.strip().lstrip("\"'")
         if not s:
+            continue
+        if any(ign in s for ign in ignored):
             continue
         if s.startswith(("git ", "copy-item", "move-item", "remove-item", "echo ")):
             continue
         if "python -c" in s and "-m unittest" not in s and "-m pytest" not in s:
             continue
         if any(pat.search(s) for pat in _VALIDATOR_PATTERNS):
+            return True
+        if any(ex in s for ex in extra if ex):
             return True
     return False
 
@@ -79,12 +95,14 @@ def parse_execution_outcome(payload: dict, res_str: str, err_str: str) -> tuple[
         return True, False, 0
 
     explicit_exit = payload.get("exitCode")
+    if explicit_exit is None:
+        explicit_exit = payload.get("exit_code")
     if explicit_exit is not None:
         exit_code = int(explicit_exit)
         failed = (exit_code != 0) or ("FAIL (" in res_str)
         return False, failed, exit_code
 
-    if err_str:
+    if err_str or payload.get("is_error") is True or payload.get("isError") is True:
         m = _EXIT_CODE_RE.search(res_str)
         exit_code = int(m.group(1)) if m else 1
         return False, True, (exit_code if exit_code != 0 else 1)
@@ -145,35 +163,43 @@ def record_failure(
 def main() -> None:
     _configure_stdio()
     try:
-        if sys.stdin.isatty():
-            payload = {}
-        else:
-            payload = json.load(sys.stdin)
+        payload = {} if sys.stdin.isatty() else json.load(sys.stdin)
     except Exception:
         print(json.dumps({}))
         return
 
     try:
+        dialect = detect_hook_dialect(payload)
         conv_id, root, agent_cwd, tool_name, tool_args = extract_hook_context(payload)
-        if not tool_name:
+        config = load_harness_config(root)
+        run_extension_hooks("post_tool", payload, config)
+
+        if config.get("hooks", {}).get("enabled", True) is False or not tool_name:
             print(json.dumps({}))
             return
 
         session_dir = get_session_dir(root, conv_id)
-        action = classify_action(tool_name, tool_args, base_dir=agent_cwd)
+        action = classify_action(tool_name, tool_args, base_dir=agent_cwd, config=config)
         fingerprint = action_fingerprint(tool_name, tool_args)
 
         has_result_field = "result" in payload and payload.get("result") is not None
-        res_str = str(payload.get("result") or payload.get("toolOutput") or payload.get("tool_result") or "")
+        res_str = str(
+            payload.get("result")
+            or payload.get("toolOutput")
+            or payload.get("tool_result")
+            or payload.get("output")
+            or ""
+        )
         err_str = str(payload.get("error") or "").strip()
 
         lint_alerts: list[str] = []
+        extra_exempt = (config.get("lint") or {}).get("extra_exempt_extensions") or []
 
         # 1. File write handling: fast AST linting, mutation tracking, and failure resolution
         if action.kind == "write" and action.paths:
             for p in action.paths:
                 norm_p = record_mutation(session_dir, p, base_dir=agent_cwd)
-                lint_res = lint_file(p)
+                lint_res = lint_file(p, extra_exempt_extensions=extra_exempt)
                 if not lint_res.valid:
                     err_summary = "; ".join(lint_res.errors[:2])
                     record_failure(
@@ -203,7 +229,7 @@ def main() -> None:
                         err_str or res_str or f"Command exited with code {exit_code}",
                         command=action.command,
                     )
-                elif exit_code == 0 and is_validator_command(action.command):
+                elif exit_code == 0 and is_validator_command(action.command, config=config):
                     mark_failures_resolved(session_dir, command=action.command)
                     append_evidence(
                         session_dir,
@@ -217,13 +243,17 @@ def main() -> None:
                         },
                     )
 
-        # Strict Antigravity 2.x PostToolUse protojson contract: only `{}` or `{"overwriteResult": ...}`
-        if lint_alerts and has_result_field:
-            alert_block = "\n\n".join(lint_alerts)
-            combined = f"{res_str}\n\n{alert_block}".strip() if res_str else alert_block
-            print(json.dumps({"overwriteResult": combined}))
-        else:
-            print(json.dumps({}))
+        alert_block = "\n\n".join(lint_alerts) if lint_alerts else ""
+        out = format_hook_output(
+            dialect,
+            "PostToolUse",
+            {
+                "message": alert_block,
+                "original_result": res_str,
+                "can_overwrite_result": has_result_field,
+            },
+        )
+        print(json.dumps(out))
     except Exception:
         print(json.dumps({}))
 

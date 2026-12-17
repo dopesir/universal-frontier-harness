@@ -107,6 +107,7 @@ def verify_plugin(plugin_dir, is_global=False):
         "adversarial-review",
         "ast-repo-mapper",
         "cold-verification",
+        "deep-web-research",
         "deterministic-lint-guard",
         "engineering-recon",
         "intent-grounding-and-architecture",
@@ -158,7 +159,7 @@ def verify_plugin(plugin_dir, is_global=False):
     print("\n  Core Engine & Lifecycle Hooks:")
     core_dir = os.path.join(plugin_dir, "core")
     hooks_dir = os.path.join(plugin_dir, "hooks")
-    for mod_name in ("contract.py", "evidence.py", "fast_lint.py", "graph_intel.py", "policy.py", "state_machine.py", "stop_gate.py"):
+    for mod_name in ("config.py", "contract.py", "evidence.py", "fast_lint.py", "graph_intel.py", "policy.py", "state_machine.py", "stop_gate.py"):
         if not check_file_exists(os.path.join(core_dir, mod_name), f"core/{mod_name}"):
             passed = False
     for hook_name in ("pre_invocation.py", "pre_tool.py", "post_tool.py", "stop_gate.py"):
@@ -215,9 +216,22 @@ def verify_plugin(plugin_dir, is_global=False):
                 print(f"    [FAIL] PostToolUse smoke failed: rc={p2.returncode} out={p2.stdout!r}")
                 passed = False
 
+            p3 = _run_smoke("post_tool.py", {
+                "hook_event_name": "PostToolUse",
+                "session_id": "smoke-portable",
+                "cwd": tmp,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": sample},
+            })
+            if p3.returncode == 0:
+                print("    [PASS] Portable 1.1.0 / Claude Code envelope negotiation active")
+            else:
+                print(f"    [FAIL] Portable PostToolUse smoke failed: rc={p3.returncode}")
+                passed = False
+
     # Supporting scripts
     print("\n  Supporting Scripts:")
-    for script_name in ["pre_invocation_check.py", "repo_map.py", "lint_guard.py", "serve_preview.py", "harness_rsi.py", "asset_inspector.py"]:
+    for script_name in ["pre_invocation_check.py", "repo_map.py", "lint_guard.py", "serve_preview.py", "harness_rsi.py", "asset_inspector.py", "web_scraper.py"]:
         script_path = os.path.join(plugin_dir, "scripts", script_name)
         if not check_file_exists(script_path, script_name):
             passed = False
@@ -227,10 +241,10 @@ def verify_plugin(plugin_dir, is_global=False):
 
 def main():
     if "--version" in sys.argv:
-        print("Universal Frontier Harness v7.3.0")
+        print("Universal Frontier Harness v7.4.0")
         sys.exit(0)
 
-    print("=== Universal Frontier Harness v7.3.0 Health & Integrity Check ===")
+    print("=== Universal Frontier Harness v7.4.0 Health & Integrity Check ===")
     
     check_mode = "all" if "--all" in sys.argv else ("global" if "--global" in sys.argv else "auto")
     global_plugin_dir = os.path.expanduser(r"~\.gemini\config\plugins\universal-harness")

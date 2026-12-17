@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "universal-frontier-harness"
-version = "7.3.0"
+version = "7.4.0"
 description = "Universal Frontier Engineering Harness — Deterministic reliability runtime, active mechanical hooks, and senior-SWE operational discipline for AI coding agents."
 readme = "README.md"
 license = {text = "MIT"}
@@ -26,9 +26,14 @@ classifiers = [
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+research = ["httpx[http2]>=0.27", "playwright>=1.48", "pymupdf>=1.24", "trafilatura>=1.12"]
+dev = ["pytest>=8.0"]
+
 [project.scripts]
 verify-harness = "scripts.verify_harness:main"
 init-harness = "scripts.init_harness:main"
+ufh-scrape = "scripts.web_scraper:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

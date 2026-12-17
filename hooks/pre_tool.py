@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Pre-tool hook: Enforces deterministic action policies before tool dispatch.
+"""Pre-tool hook: Config-driven, dialect-aware deterministic action guard.
 
 Enforces:
 1. Read-before-write (cannot mutate existing file without prior inspection)
 2. Scope fencing (cannot modify files outside allowed_write_scope)
 3. Mode restrictions (read-only modes fail closed on mutation/execution)
-4. Circuit breaker (halts repeated identical failing actions after 2 failures without code edits)
+4. Circuit breaker (halts repeated identical failing actions after configured threshold)
 """
 
 from __future__ import annotations
@@ -21,8 +21,17 @@ for _candidate in [_here.parent, _here.parent.parent]:
     if (_candidate / "core").is_dir() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
+from core.config import load_harness_config, run_extension_hooks
 from core.contract import load_contract
-from core.policy import action_fingerprint, classify_action, evaluate_action, extract_hook_context, normalize_path
+from core.policy import (
+    action_fingerprint,
+    classify_action,
+    detect_hook_dialect,
+    evaluate_action,
+    extract_hook_context,
+    format_hook_output,
+    normalize_path,
+)
 from core.stop_gate import get_latest_mutation_time, load_failures
 
 
@@ -72,8 +81,8 @@ def record_read(session_dir: Path, path: str, base_dir: Path | None = None) -> N
         f.write(json.dumps({"path": norm}) + "\n")
 
 
-def load_failed_fingerprints(session_dir: Path) -> set[str]:
-    """Returns command fingerprints that failed >= 2 times since the latest file mutation."""
+def load_failed_fingerprints(session_dir: Path, threshold: int = 2) -> set[str]:
+    """Returns command fingerprints that failed >= threshold times since the latest mutation."""
     failures = load_failures(session_dir)
     if not failures:
         return set()
@@ -89,25 +98,28 @@ def load_failed_fingerprints(session_dir: Path) -> set[str]:
         if latest_mutation and ts and ts < latest_mutation:
             continue
         counts[fp] += 1
-    return {fp for fp, cnt in counts.items() if cnt >= 2}
+    return {fp for fp, cnt in counts.items() if cnt >= max(1, threshold)}
 
 
 def main() -> None:
     _configure_stdio()
     strict_fail_closed = False
+    dialect = "antigravity"
     try:
-        if sys.stdin.isatty():
-            payload = {}
-        else:
-            payload = json.load(sys.stdin)
+        payload = {} if sys.stdin.isatty() else json.load(sys.stdin)
     except Exception:
         print(json.dumps({"decision": "allow"}))
         return
 
     try:
+        dialect = detect_hook_dialect(payload)
         conv_id, root, agent_cwd, tool_name, tool_args = extract_hook_context(payload)
-        if not tool_name:
-            print(json.dumps({"decision": "allow"}))
+        config = load_harness_config(root)
+        run_extension_hooks("pre_tool", payload, config)
+
+        hooks_cfg = config.get("hooks", {})
+        if hooks_cfg.get("enabled", True) is False or not tool_name:
+            print(json.dumps(format_hook_output(dialect, "PreToolUse", {"decision": "allow"})))
             return
 
         session_dir = get_session_dir(root, conv_id)
@@ -118,9 +130,13 @@ def main() -> None:
 
         mode = contract.get("mode", "implement")
         allowed_scope = contract.get("allowed_write_scope", [])
-        strict_fail_closed = bool(contract) and mode in ("strict-graph", "strict-blast-radius")
+        strict_blast = bool(hooks_cfg.get("strict_blast_radius", False))
+        fail_mode = hooks_cfg.get("fail_mode", "auto")
+        strict_fail_closed = (fail_mode == "closed") or (
+            fail_mode == "auto" and bool(contract) and mode in ("strict-graph", "strict-blast-radius")
+        )
 
-        action = classify_action(tool_name, tool_args, base_dir=agent_cwd)
+        action = classify_action(tool_name, tool_args, base_dir=agent_cwd, config=config)
 
         # Track reads before evaluating downstream writes
         if action.kind == "read" and action.paths:
@@ -128,7 +144,8 @@ def main() -> None:
                 record_read(session_dir, p, base_dir=agent_cwd)
 
         reads = load_reads(session_dir, base_dir=agent_cwd)
-        failed_fps = load_failed_fingerprints(session_dir)
+        threshold = int(hooks_cfg.get("circuit_breaker_threshold", 2))
+        failed_fps = load_failed_fingerprints(session_dir, threshold=threshold)
         fingerprint = action_fingerprint(tool_name, tool_args)
 
         decision, reason = evaluate_action(
@@ -138,19 +155,17 @@ def main() -> None:
             reads=reads,
             failed_fingerprints=failed_fps,
             fingerprint=fingerprint,
+            check_blast_radius=strict_blast,
             root_dir=root,
+            enforce_read_before_write=bool(hooks_cfg.get("read_before_write", True)),
         )
 
-        result = {"decision": decision}
-        if decision != "allow":
-            result["reason"] = reason
-
-        print(json.dumps(result))
+        print(json.dumps(format_hook_output(dialect, "PreToolUse", {"decision": decision, "reason": reason})))
     except Exception as exc:
         if strict_fail_closed:
-            print(json.dumps({"decision": "deny", "reason": f"Safety gate internal error: {exc}"}))
+            print(json.dumps(format_hook_output(dialect, "PreToolUse", {"decision": "deny", "reason": f"Safety gate internal error: {exc}"})))
         else:
-            print(json.dumps({"decision": "allow"}))
+            print(json.dumps(format_hook_output(dialect, "PreToolUse", {"decision": "allow"})))
 
 
 if __name__ == "__main__":

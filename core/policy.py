@@ -1,10 +1,11 @@
-"""Deterministic policy engine and action guard.
+"""Deterministic policy engine, host dialect negotiation, and action guard.
 
 Evaluates proposed tool actions against:
 1. Mode restrictions (read-only modes block write/execute)
 2. Read-before-write invariant (cannot modify an existing file without reading it first)
 3. Scope fencing (cannot modify files outside allowed_write_scope)
 4. Circuit breaker (halts repeated execution of identical failing actions)
+5. Strict blast-radius protection (optional / policy mode)
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ _READ_TOOLS = frozenset({
     "read_resource",
     "get_scene_info",
     "get_object_info",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
     "read",
     "view",
 })
@@ -41,6 +45,13 @@ _WRITE_TOOLS = frozenset({
     "create_file",
     "delete_file",
     "patch_file",
+    "apply_patch",
+    "apply_diff",
+    "str_replace_editor",
+    "str_replace",
+    "move_file",
+    "rename_file",
+    "save_file",
     "edit",
     "multiedit",
     "write",
@@ -50,6 +61,7 @@ _WRITE_TOOLS = frozenset({
 _EXEC_TOOLS = frozenset({
     "run_command",
     "execute_command",
+    "run_in_terminal",
     "bash",
     "powershell",
     "terminal",
@@ -59,9 +71,10 @@ _EXEC_TOOLS = frozenset({
 _NET_TOOLS = frozenset({
     "search_web",
     "read_url_content",
+    "web_search",
+    "fetch_url",
     "websearch",
     "webfetch",
-    "fetch_url",
 })
 
 _PATH_KEYS_LOWER = (
@@ -72,10 +85,13 @@ _PATH_KEYS_LOWER = (
     "filepath",
     "target_file",
     "notebook_path",
+    "source_path",
+    "old_path",
     "file",
+    "uri",
 )
 
-_PATH_LIST_KEYS_LOWER = ("paths", "files", "targets")
+_PATH_LIST_KEYS_LOWER = ("paths", "files", "targets", "file_paths")
 
 
 @dataclass
@@ -85,6 +101,56 @@ class Action:
     paths: list[str] = field(default_factory=list)
     command: str = ""
     argv: list[str] = field(default_factory=list)
+
+
+def detect_hook_dialect(payload: dict[str, Any]) -> str:
+    """Detects 'portable' (Agent Plugins 1.1.0 / Claude Code snake_case) vs 'antigravity'."""
+    if not isinstance(payload, dict):
+        return "antigravity"
+    if any(k in payload for k in ("hook_event_name", "session_id", "tool_name", "tool_input", "continuation_active")):
+        return "portable"
+    return "antigravity"
+
+
+def format_hook_output(dialect: str, event_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Produces schema-strict output matching the active host protocol (no unknown keys)."""
+    event = event_name.lower()
+    if event == "pretooluse":
+        out: dict[str, Any] = {"decision": data.get("decision", "allow")}
+        if out["decision"] != "allow" and data.get("reason"):
+            out["reason"] = str(data["reason"])
+        return out
+
+    if event == "stop":
+        decision = data.get("decision", "allow")
+        if dialect == "portable" and decision != "continue":
+            return {}
+        out = {"decision": decision}
+        if decision == "continue" and data.get("reason"):
+            out["reason"] = str(data["reason"])
+        return out
+
+    if event == "posttooluse":
+        text = str(data.get("message") or "").strip()
+        if not text:
+            return {}
+        if dialect == "portable":
+            return {"additional_context": text}
+        if data.get("can_overwrite_result"):
+            base_res = str(data.get("original_result") or "")
+            combined = f"{base_res}\n\n{text}".strip() if base_res else text
+            return {"overwriteResult": combined}
+        return {}
+
+    if event in ("preinvocation", "sessionstart", "userpromptsubmit", "postinvocation"):
+        text = str(data.get("message") or "").strip()
+        if not text:
+            return {}
+        if dialect == "portable":
+            return {"additional_context": text}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+
+    return {}
 
 
 def _strip_file_uri(raw: str) -> str:
@@ -158,7 +224,10 @@ def _extract_paths(args: dict[str, Any], base_dir: str | Path | None = None) -> 
     for key in _PATH_KEYS_LOWER:
         val = args_by_lower.get(key)
         if isinstance(val, str) and val.strip():
-            raw_paths.append(val.strip())
+            cleaned = val.strip()
+            if "://" in cleaned and not cleaned.startswith("file://"):
+                continue
+            raw_paths.append(cleaned)
             break
 
     if not raw_paths:
@@ -169,7 +238,6 @@ def _extract_paths(args: dict[str, Any], base_dir: str | Path | None = None) -> 
                     if isinstance(item, str) and item.strip():
                         raw_paths.append(item.strip())
 
-    # Resolve relative paths against the agent's cwd rather than hook process cwd
     resolved: list[str] = []
     for raw in raw_paths:
         text = _strip_file_uri(raw)
@@ -191,23 +259,36 @@ def classify_action(
     tool: str,
     args: dict[str, Any] | None = None,
     base_dir: str | Path | None = None,
+    config: dict[str, Any] | None = None,
 ) -> Action:
-    """Normalizes host tool calls into a unified Action model."""
+    """Normalizes host tool calls into a unified Action model (with config extensions)."""
     args = args or {}
     tool_lower = tool.lower()
+    tools_cfg = (config or {}).get("tools") or {}
 
-    if tool_lower in _READ_TOOLS or (
-        tool_lower.startswith(("read_", "view_", "inspect_")) and tool_lower.endswith(("_file", "_files"))
+    extra_reads = {str(x).lower() for x in (tools_cfg.get("extra_read_tools") or [])}
+    extra_writes = {str(x).lower() for x in (tools_cfg.get("extra_write_tools") or [])}
+    extra_execs = {str(x).lower() for x in (tools_cfg.get("extra_exec_tools") or [])}
+    extra_nets = {str(x).lower() for x in (tools_cfg.get("extra_network_tools") or [])}
+
+    if (
+        tool_lower in _READ_TOOLS
+        or tool_lower in extra_reads
+        or (tool_lower.startswith(("read_", "view_", "inspect_")) and tool_lower.endswith(("_file", "_files")))
     ):
         return Action(kind="read", tool=tool, paths=_extract_paths(args, base_dir=base_dir))
 
-    if tool_lower in _WRITE_TOOLS or (
-        tool_lower.startswith(("write_", "edit_", "replace_", "multi_replace_", "create_", "patch_", "update_", "delete_", "remove_"))
-        and tool_lower.endswith(("_file", "_files"))
+    if (
+        tool_lower in _WRITE_TOOLS
+        or tool_lower in extra_writes
+        or (
+            tool_lower.startswith(("write_", "edit_", "replace_", "multi_replace_", "create_", "patch_", "update_", "delete_", "remove_"))
+            and tool_lower.endswith(("_file", "_files"))
+        )
     ):
         return Action(kind="write", tool=tool, paths=_extract_paths(args, base_dir=base_dir))
 
-    if tool_lower in _EXEC_TOOLS:
+    if tool_lower in _EXEC_TOOLS or tool_lower in extra_execs:
         args_by_lower = {str(k).lower(): v for k, v in args.items()}
         cmd = str(args_by_lower.get("commandline") or args_by_lower.get("command") or "")
         argv: list[str] = []
@@ -217,7 +298,7 @@ def classify_action(
             argv = cmd.split()
         return Action(kind="execute", tool=tool, command=cmd, argv=argv)
 
-    if tool_lower in _NET_TOOLS:
+    if tool_lower in _NET_TOOLS or tool_lower in extra_nets:
         return Action(kind="network", tool=tool)
 
     return Action(kind="unknown", tool=tool)
@@ -232,6 +313,7 @@ def evaluate_action(
     fingerprint: str = "",
     check_blast_radius: bool = False,
     root_dir: str | Path | None = None,
+    enforce_read_before_write: bool = True,
 ) -> tuple[str, str]:
     """Evaluates an action against deterministic safety invariants."""
     reads = reads or set()
@@ -248,7 +330,7 @@ def evaluate_action(
         return "deny", f"Circuit breaker: tool call fingerprint '{fingerprint}' previously failed. Repetition is blocked."
 
     # 3. Read-before-write invariant check
-    if action.kind == "write" and action.paths:
+    if enforce_read_before_write and action.kind == "write" and action.paths:
         normalized_reads = {normalize_path(r, base_dir=root_dir) for r in reads if r}
         for raw_target in action.paths:
             target = Path(_strip_file_uri(raw_target))

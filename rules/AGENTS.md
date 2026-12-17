@@ -1,4 +1,4 @@
-# Universal Frontier Harness — Core Operational Kernel (v7.3.0)
+# Universal Frontier Harness — Core Operational Kernel (v7.4.0)
 
 Disciplined senior-SWE operational constraints for autonomous AI coding agents.
 Optimized for high-attention compliance, zero premature completions, and surgical code precision.
@@ -63,3 +63,4 @@ Load specialized procedures only when active:
 - `deterministic-lint-guard`: Immediate deterministic syntax and delimiter validation.
 - `intent-grounding-and-architecture`: Deep intent extraction and architectural root-cause tracing.
 - `project-memory`: Persistent session state and progress checkpoints.
+- `deep-web-research`: Intensive multi-engine web scraping, sitemap/`llms.txt` discovery, and BM25 citation extraction.

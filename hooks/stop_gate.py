@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Stop hook: Zero-bypass mechanical completion gate.
+"""Stop hook: Dialect-aware, zero-bypass mechanical completion gate.
 
 Intercepts normal turn completion attempts (`NO_TOOL_CALL`).
-Honors user cancellations, errors, token limits, and `continuationActive` bounds
-to prevent infinite continuation loops under Antigravity 2.x.
+Honors user cancellations, errors, token limits, and `continuationActive` / `continuation_active`
+bounds to prevent infinite continuation loops across Antigravity 2.x and Agent Plugins 1.1.0.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ for _candidate in [_here.parent, _here.parent.parent]:
     if (_candidate / "core").is_dir() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
 
-from core.policy import extract_hook_context
+from core.config import load_harness_config, run_extension_hooks
+from core.policy import detect_hook_dialect, extract_hook_context, format_hook_output
 from core.stop_gate import evaluate_stop
 
 
@@ -57,41 +58,43 @@ def log_stop_cycle(session_dir: Path, decision: str, reason: str) -> None:
 def main() -> None:
     _configure_stdio()
     try:
-        if sys.stdin.isatty():
-            payload = {}
-        else:
-            payload = json.load(sys.stdin)
+        payload = {} if sys.stdin.isatty() else json.load(sys.stdin)
     except Exception:
         print(json.dumps({"decision": "allow"}))
         return
 
     try:
+        dialect = detect_hook_dialect(payload)
         conv_id, root, _, _, _ = extract_hook_context(payload)
+        config = load_harness_config(root)
+        run_extension_hooks("stop", payload, config)
+
+        if config.get("hooks", {}).get("enabled", True) is False:
+            print(json.dumps(format_hook_output(dialect, "Stop", {"decision": "allow"})))
+            return
+
         session_dir = get_session_dir(root, conv_id)
 
         # Never block user cancellations, runtime errors, or budget/invocation limits
         term_reason = str(payload.get("terminationReason") or "").strip()
         if term_reason and term_reason != "NO_TOOL_CALL":
-            result = {"decision": "allow"}
             log_stop_cycle(session_dir, "allow", f"Bypass stop gate on terminationReason={term_reason}")
-            print(json.dumps(result))
+            print(json.dumps(format_hook_output(dialect, "Stop", {"decision": "allow"})))
             return
 
         cycle_count = count_stop_cycles(session_dir)
-        continuation_active = bool(payload.get("continuationActive", False))
+        continuation_active = bool(payload.get("continuationActive", payload.get("continuation_active", False)))
         if continuation_active and cycle_count >= 2:
-            result = {"decision": "allow"}
             log_stop_cycle(session_dir, "allow", "Loop protection: continuationActive after prior cycles")
-            print(json.dumps(result))
+            print(json.dumps(format_hook_output(dialect, "Stop", {"decision": "allow"})))
             return
 
         result = evaluate_stop(session_dir, cycle_count=cycle_count)
-        out = {"decision": result.get("decision", "allow")}
-        if out["decision"] == "continue" and result.get("reason"):
-            out["reason"] = result["reason"]
+        decision = result.get("decision", "allow")
+        reason = result.get("reason", "")
 
-        log_stop_cycle(session_dir, out["decision"], out.get("reason", ""))
-        print(json.dumps(out))
+        log_stop_cycle(session_dir, decision, reason)
+        print(json.dumps(format_hook_output(dialect, "Stop", {"decision": decision, "reason": reason})))
     except Exception:
         print(json.dumps({"decision": "allow"}))
 

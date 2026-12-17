@@ -1,9 +1,9 @@
-﻿{
+{
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "universal-harness",
   "displayName": "Universal Frontier Harness",
-  "version": "7.3.0",
-  "description": "Deterministic reliability runtime, Antigravity 2.x lifecycle hooks, AST lint guards, and senior-SWE operational discipline for AI coding agents.",
+  "version": "7.4.0",
+  "description": "Deterministic reliability runtime, multi-protocol lifecycle hooks, AST guards, and intensive web research tooling for AI coding agents.",
   "license": "MIT",
   "homepage": "https://github.com/dopesir/universal-frontier-harness",
   "repository": "https://github.com/dopesir/universal-frontier-harness",

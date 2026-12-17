@@ -1,8 +1,8 @@
-# Universal Frontier Harness (v7.3.0)
+# Universal Frontier Harness (v7.4.0)
 
-[![Version: 7.3.0](https://img.shields.io/badge/version-7.3.0-blue.svg)](CHANGELOG.md)
+[![Version: 7.4.0](https://img.shields.io/badge/version-7.4.0-blue.svg)](CHANGELOG.md)
 [![CI](https://github.com/dopesir/universal-frontier-harness/actions/workflows/test.yml/badge.svg)](https://github.com/dopesir/universal-frontier-harness/actions/workflows/test.yml)
-[![Tests: 60 Passing](https://img.shields.io/badge/tests-60%2F60%20passing-brightgreen.svg)](tests/)
+[![Tests: 72 Passing](https://img.shields.io/badge/tests-72%2F72%20passing-brightgreen.svg)](tests/)
 [![Python: 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#zero-dependencies)
@@ -136,6 +136,15 @@ python scripts/serve_preview.py /path/to/project --port 5185
 ### 3. Zero-Remote Asset Sandboxing (`SLOP-11`)
 Section 4 enforces local caching for all fonts, 3D meshes, textures, and media inside `assets/`. Deliverables relying on raw external CDNs or Unsplash URLs fail closed.
 
+### 4. Intensive Web Research & Scraping Engine (`scripts/web_scraper.py`)
+Multi-tier web extractor and crawler built for deep agent research:
+- **Adaptive Transport**: `httpx` HTTP/2 / `urllib` static fetch $\rightarrow$ native Markdown mirrors (`--prefer-md`) $\rightarrow$ Playwright headless Chromium (`--render` or auto-SPA upgrade) $\rightarrow$ PDF parsing (`pymupdf`/`pypdf`).
+- **Token-Optimal Extraction**: Semantic/link-density boilerplate pruning, GFM Markdown tables, JSON-LD extraction, and pure-Python Okapi BM25 `fit_markdown` ranking (`--query`).
+- **Discovery & Research Crawls**: `discover` (`robots.txt`, `/llms.txt`, recursive `.xml`/`.xml.gz` sitemaps) and `robots.txt`-compliant concurrent `crawl` exporting citation dossiers (`manifest.json`, `dossier.md`).
+
+### 5. Update-Resilient Configuration (`core/config.py`)
+Customize extra tool aliases, validator commands, lint exemptions, circuit breaker thresholds, and local sidecar scripts cleanly via `~/.gemini/config/harness.json` or `.agents/harness.json` without editing core plugin files.
+
 ---
 
 ## Quickstart & Installation
@@ -144,6 +153,13 @@ Install the complete runtime into any target repository in one command:
 
 ```bash
 python scripts/init_harness.py /path/to/your/project
+```
+
+Upgrade an existing project in place (preserves `memory/` and `harness.json`) or sync your local plugin:
+
+```bash
+python scripts/init_harness.py /path/to/your/project --update
+python scripts/init_harness.py --sync-plugin
 ```
 
 ### Safety Features
@@ -162,7 +178,7 @@ python scripts/init_harness.py /path/to/your/project
   ```
 
 ### Verify System Health
-Run the self-test suite (60 automated unit, integration, and adversarial tests):
+Run the self-test suite (72 automated unit, integration, and adversarial tests):
 ```bash
 python -m unittest discover tests
 python scripts/verify_harness.py

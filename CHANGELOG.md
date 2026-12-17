@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [7.4.0] - 2026-12-17
+
+### Added
+- **Update-Resilient Layered Configuration (`core/config.py`)**:
+  - Added layered JSON configuration (`$PLUGIN_DATA/harness.json` -> `~/.gemini/config/harness.json` -> `<workspace>/.agents/harness.json`) supporting `extra_*_tools`, `validators.extra_commands` / `ignore_commands`, `lint.extra_exempt_extensions`, configurable `circuit_breaker_threshold` / `fail_mode`, and safe out-of-band `extensions` hooks so plugin/repo updates never conflict with machine-local customizations.
+- **Intensive Web Research & Multi-Engine Scraper (`scripts/web_scraper.py`, `skills/deep-web-research`)**:
+  - Zero-dependency core extractor with automatic upgrade tiers: `httpx` (HTTP/2) / `urllib` -> headless Playwright Chromium for JS SPAs (`--render` or auto-detection) -> native Markdown mirror negotiation (`--prefer-md`) -> PDF parsing (`pymupdf`/`pypdf`) -> optional `trafilatura`.
+  - Link-density & semantic DOM boilerplate pruner, GFM Markdown table & code-fence compiler, JSON-LD/OpenGraph/headings extraction, and pure-Python Okapi BM25 `fit_markdown` relevance ranking (`--query`).
+  - `discover` (`robots.txt`, `/llms.txt`, `/llms-full.txt`, recursive `.xml`/`.xml.gz` sitemaps, Atom/RSS) and polite `robots.txt`-compliant concurrent `crawl` with SHA-256 content deduplication, dossier export (`manifest.json`, `dossier.md`, `pages/`), thread-safe SQLite ETag cache, `Content-Type`/meta charset decoding, resilient Playwright browser discovery across `ms-playwright` revision updates, and fail-closed CAPTCHA/auth detection.
+- **Zero-Drift Upgrader & Plugin Synchronizer (`scripts/init_harness.py`)**:
+  - Added `--update` (upgrades harness runtime, rules, scripts, and skills in place while strictly preserving `memory/` and `harness.json`) and `--sync-plugin` for one-command synchronization to Antigravity plugins.
+
+### Fixed
+- **Workspace Hook CWD Resolution (`scripts/init_harness.py`)**:
+  - Fixed generated `.agents/hooks.json` command paths to `./hooks/...` (matching Antigravity's `cwd` = directory containing `hooks.json`) and `.agents/hooks/hooks.json` to `./...`.
+- **Multi-Protocol Dialect Negotiation (`core/policy.py`, `hooks/*.py`)**:
+  - Added `detect_hook_dialect()` and `format_hook_output()` so `PreInvocation`, `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop` automatically emit valid payloads for both Antigravity native (`injectSteps`/`overwriteResult`) and Agent Plugins 1.1.0 / Claude Code (`additional_context`), plus broader tool aliases (`apply_patch`, `str_replace_editor`, `move_file`, `run_in_terminal`, etc.).
+- **Audit Tool Discovery (`scripts/harness_rsi.py`)**:
+  - Fixed context-bloat audit to auto-discover workspace `.agents/`, repo root, and global plugin skills without failing when `.agents/` is absent.
+
+---
+
 ## [7.3.0] - 2026-12-14
 
 ### Fixed
